@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Cozy Snowman Builder & Racing</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fredoka+One&family=Nunito:wght@700&display=swap');
+
+        body { margin: 0; overflow: hidden; background-color: #f0f4f8; }
+        canvas { display: block; outline: none; }
+
+        /* ========================================== */
+        /* LOBBY UI STYLES                            */
+        /* ========================================== */
+        .ui-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100vw; height: 100vh;
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            pointer-events: none;
+        }
+
+        .ui-screen input, .ui-screen button, .glass-panel {
+            pointer-events: auto; 
+        }
+
+        .center-content {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+        }
+
+        .game-title {
+            font-family: 'Fredoka One', cursive;
+            font-size: 6rem;
+            color: white;
+            text-shadow: 0px 4px 15px rgba(0,0,0,0.3);
+            margin: 0 0 20px 0;
+            letter-spacing: 5px;
+            text-transform: uppercase;
+        }
+
+        .frost-input {
+            font-family: 'Nunito', sans-serif;
+            font-size: 1.2rem;
+            padding: 12px 24px;
+            border-radius: 30px;
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            background: rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(8px);
+            color: #172338;
+            font-weight: 700;
+            text-align: center;
+            outline: none;
+            transition: 0.3s;
+            width: 250px;
+        }
+
+        .frost-input::placeholder { color: rgba(23, 35, 56, 0.6); }
+        .frost-input:focus { background: rgba(255, 255, 255, 0.5); border-color: white; }
+
+        .bottom-left-menu {
+            position: absolute;
+            bottom: 40px;
+            left: 40px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .menu-btn {
+            font-family: 'Nunito', sans-serif;
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: white;
+            background: transparent;
+            border: none;
+            text-align: left;
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: 0.2s;
+            text-shadow: 0px 2px 5px rgba(0,0,0,0.4);
+        }
+
+        .menu-btn:hover {
+            color: #172338; 
+            text-shadow: none;
+            transform: translateX(10px);
+        }
+
+        .glass-panel {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(12px);
+            padding: 40px;
+            border-radius: 20px;
+            border: 1px solid rgba(255,255,255,0.3);
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+        }
+
+        .glass-panel h2 {
+            font-family: 'Fredoka One', cursive;
+            color: white;
+            margin-top: 0;
+        }
+
+        .glass-panel .menu-btn {
+            text-align: center;
+            font-size: 1.2rem;
+            text-shadow: none;
+            color: #172338;
+            background: rgba(255,255,255,0.4);
+            border-radius: 30px;
+            padding: 10px;
+        }
+        .glass-panel .menu-btn:hover {
+            background: white;
+            transform: none;
+        }
+        
+        hr { width: 100%; border: 1px solid rgba(255,255,255,0.2); }
+
+        /* ========================================== */
+        /* RACE MAP UI STYLES                         */
+        /* ========================================== */
+        #ui-text {
+            position: absolute;
+            top: 20%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-family: 'Arial', sans-serif;
+            font-size: 6rem;
+            font-weight: bold;
+            color: white;
+            text-shadow: 0px 4px 15px rgba(0,0,0,0.3);
+            display: none;
+            pointer-events: none;
+            z-index: 200;
+        }
+
+        #instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            font-family: sans-serif;
+            color: white;
+            background: rgba(0,0,0,0.5);
+            padding: 10px 20px;
+            border-radius: 10px;
+            pointer-events: none;
+            display: none; /* Hidden until race starts */
+            z-index: 200;
+        }
+    </style>
+</head>
+<body>
+    <!-- MAIN MENU SCREEN -->
+    <div id="main-menu" class="ui-screen">
+        <div class="center-content">
+            <h1 class="game-title">FUN SNOW</h1>
+            <input type="text" id="nicknameInput" class="frost-input" placeholder="Enter Nickname..." value="" autocomplete="off">
+        </div>
+        
+        <div class="bottom-left-menu">
+            <button id="btn-play" class="menu-btn">Play</button>
+            <button id="btn-settings" class="menu-btn">Settings</button>
+            <button id="btn-about" class="menu-btn">About Us</button>
+        </div>
+    </div>
+
+    <!-- LOBBY SCREEN -->
+    <div id="lobby-screen" class="ui-screen" style="display: none;">
+        <div class="glass-panel">
+            <h2>Multiplayer Lobby</h2>
+            <input type="text" id="hostName" class="frost-input" placeholder="Server Name" autocomplete="off">
+            <input type="password" id="hostPass" class="frost-input" placeholder="Password" autocomplete="new-password">
+            <button id="hostBtn" class="menu-btn">Host Game</button>
+            <hr>
+            <input type="text" id="joinId" class="frost-input" placeholder="Room ID" autocomplete="off">
+            <input type="password" id="joinPass" class="frost-input" placeholder="Password" autocomplete="new-password">
+            <button id="joinBtn" class="menu-btn">Join Game</button>
+            <hr>
+            <button id="btn-back" class="menu-btn" style="background: transparent; color: white;">Back to Menu</button>
+        </div>
+    </div>
+
+    <!-- IN-GAME HOST CONTROLS -->
+    <div id="host-controls" style="display: none !important; position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 100;">
+        <button id="btn-open-game-selector" class="menu-btn" style="background: rgba(255,255,255,0.4); backdrop-filter: blur(12px); border-radius: 30px; padding: 10px 30px; color: #172338; text-shadow: none;">Choose Mini-Game</button>
+    </div>
+
+    <!-- GAME SELECTOR SCREEN -->
+    <div id="game-selector-screen" class="ui-screen" style="display: none;">
+        <div class="glass-panel">
+            <h2>Select Mini-Game</h2>
+            <button id="btn-golf" class="menu-btn" style="text-align: center; color: #172338; background: rgba(255,255,255,0.5); border-radius: 20px; padding: 10px;">⛳ Snowman Golf</button>
+            <button id="btn-race" class="menu-btn" style="text-align: center; color: #172338; background: rgba(255,255,255,0.5); border-radius: 20px; padding: 10px;">🏁 Obstacle Race</button>
+            <button id="btn-fight" class="menu-btn" style="text-align: center; color: #172338; background: rgba(255,255,255,0.5); border-radius: 20px; padding: 10px;">⛄ Snowball Fight</button>
+            <hr>
+            <button id="btn-cancel-game" class="menu-btn" style="text-align: center; color: white; background: transparent;">Cancel</button>
+        </div>
+    </div>
+
+    <!-- RACE COUNTDOWN UI -->
+    <div id="countdown-display" style="display: none; position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%); font-family: 'Fredoka One', cursive; font-size: 10rem; color: #ffeb3b; text-shadow: 0px 8px 20px rgba(0,0,0,0.5); z-index: 200;"></div>
+
+    <!-- RACE UI ELEMENTS -->
+    <div id="ui-text">GO!</div>
+    <div id="instructions">⌨️ WASD or Arrows to Steer & Drive</div>
+
+    <!-- Scripts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+    <script src="main.js?v=999"></script>
+</body>
+</html>
