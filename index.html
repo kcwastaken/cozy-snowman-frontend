@@ -193,6 +193,12 @@
         </div>
     </div>
 
+    <!-- ROOM INFO (shown to the host) -->
+    <div id="room-info" style="display: none; position: absolute; bottom: 20px; left: 20px; z-index: 100; background: rgba(0,0,0,0.6); color: white; font-family: sans-serif; font-size: 1.1rem; line-height: 1.8; padding: 10px 20px; border-radius: 10px; user-select: text;">
+        Room ID: <b id="room-info-id"></b><br>
+        Password: <b id="room-info-pass"></b>
+    </div>
+
     <!-- IN-GAME HOST CONTROLS -->
     <div id="host-controls" style="display: none !important; position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 100;">
         <button id="btn-open-game-selector" class="menu-btn" style="background: rgba(255,255,255,0.4); backdrop-filter: blur(12px); border-radius: 30px; padding: 10px 30px; color: #172338; text-shadow: none;">Choose Mini-Game</button>
@@ -220,6 +226,7 @@
     <!-- Scripts -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
-    <script src="main.js?v=999"></script>
+    <script src="graphics.js"></script>
+    <script src="main.js?v=1000"></script>
 </body>
 </html>

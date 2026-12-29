@@ -16,7 +16,7 @@ let isInGame = false;
 let isHost = false; 
 let currentGameMode = 'lobby'; 
 let environmentMeshes = []; 
-let preGameSnapshot = [];   
+let endRace = null;
 
 document.getElementById('btn-play').addEventListener('click', () => {
     const inputName = document.getElementById('nicknameInput').value.trim();
@@ -40,7 +40,7 @@ document.getElementById('hostBtn').addEventListener('click', () => {
 });
 
 document.getElementById('joinBtn').addEventListener('click', () => {
-    const roomId = document.getElementById('joinId').value;
+    const roomId = document.getElementById('joinId').value.trim().toUpperCase();
     const pass = document.getElementById('joinPass').value;
     currentPassword = pass; 
     if(roomId && pass) socket.emit('join_room', { roomId: roomId, password: pass });
@@ -49,7 +49,9 @@ document.getElementById('joinBtn').addEventListener('click', () => {
 
 socket.on('room_created', (data) => {
     currentRoomId = data.roomId;
-    alert(`Lobby Created! Send this Room ID to your partner: ${data.roomId}`);
+    document.getElementById('room-info-id').textContent = data.roomId;
+    document.getElementById('room-info-pass').textContent = currentPassword;
+    document.getElementById('room-info').style.display = 'block';
     lobbyScreen.style.display = 'none'; 
     isInGame = true; 
     isHost = true; 
@@ -93,6 +95,8 @@ function broadcastSync(obj, force = false) {
 }
 
 socket.on('request_world_state', () => {
+    // Balls go twice so a stacked ball can find a base that arrived after it
+    snowballs.forEach(b => broadcastSync(b, true));
     snowballs.forEach(b => broadcastSync(b, true));
     props.forEach(p => broadcastSync(p, true));
 });
@@ -112,7 +116,7 @@ socket.on('sync_object', (data) => {
         if (data.isProp) {
             let parent = data.attachedTo ? snowballs.find(b => b.userData.id === data.attachedTo) : scene;
             if (parent && obj.parent !== parent) {
-                parent.add(obj); 
+                if (data.attachedTo) parent.add(obj); else parent.attach(obj);
                 obj.userData.attachedTo = data.attachedTo ? parent : null;
             }
             if (obj.userData.attachedTo) {
@@ -125,7 +129,6 @@ socket.on('sync_object', (data) => {
             obj.rotation.set(data.rotX, data.rotY, data.rotZ);
         } else {
             obj.userData.targetPos.set(data.x, data.y, data.z);
-            obj.userData.targetScale = data.scale;
             if (obj.userData.level !== data.level) {
                 obj.userData.level = data.level;
                 updateBallAppearance(obj);
@@ -191,68 +194,14 @@ function getSnowmanParts(baseBall) {
     return parts;
 }
 
-function restoreSnapshot() {
-    snowballs.forEach(b => { scene.remove(b); if(b.userData.visualMesh) b.userData.visualMesh.geometry.dispose(); });
-    props.forEach(p => scene.remove(p));
-    snowballs = []; props = [];
-
-    preGameSnapshot.forEach(item => {
-        if (item.type === 'snowball') {
-            let b = spawnChunkLocal(item.x, item.z, item.id, item.owner, item.ownerName);
-            b.userData.level = item.level;
-            b.position.set(item.x, item.y, item.z);
-            b.userData.targetPos.copy(b.position);
-            updateBallAppearance(b);
-            b.userData._tempStackedOn = item.stackedOn;
-            b.userData.isStacked = item.isStacked;
-        } else if (item.type === 'prop') {
-            let p = createProp(item.propType, item.x, item.z, item.id);
-            p.position.set(item.x, item.y, item.z);
-            p.userData.targetPos.copy(p.position);
-            p.rotation.set(item.rotX, item.rotY, item.rotZ);
-            p.userData._tempAttachedTo = item.attachedTo;
-        }
-    });
-
-    snowballs.forEach(b => {
-        if (b.userData._tempStackedOn) {
-            b.userData.stackedOn = snowballs.find(s => s.userData.id === b.userData._tempStackedOn);
-        }
-        delete b.userData._tempStackedOn;
-    });
-    props.forEach(p => {
-        if (p.userData._tempAttachedTo) {
-            let parent = snowballs.find(s => s.userData.id === p.userData._tempAttachedTo);
-            if (parent) {
-                parent.add(p);
-                p.userData.attachedTo = parent;
-            }
-        }
-        delete p.userData._tempAttachedTo;
-    });
-
-    if (isHost) {
-        setTimeout(() => {
-            snowballs.forEach(b => broadcastSync(b, true));
-            props.forEach(p => broadcastSync(p, true));
-        }, 500);
-    }
-}
-
 function executeLobbyReset() {
-    if (currentGameMode === 'lobby') return; 
-    const overlays = document.querySelectorAll('#win-overlay');
-    overlays.forEach(overlay => overlay.remove()); 
+    if (currentGameMode === 'lobby') return;
+    if (endRace) { endRace(); endRace = null; }
     currentGameMode = 'lobby';
-    const hc = document.getElementById('host-controls');
-    if (hc) hc.style.display = isHost ? 'block' : 'none';
-    
-    camera.position.set(0, 3, 8); 
-    camera.rotation.set(0, 0, 0); 
-    floor.visible = true;
-
-    buildLobbyEnvironment(); 
-    restoreSnapshot();       
+    document.getElementById('host-controls').style.display = isHost ? 'block' : 'none';
+    document.getElementById('room-info').style.display = isHost ? 'block' : 'none';
+    document.body.appendChild(renderer.domElement);
+    animate();
 }
 
 document.getElementById('btn-open-game-selector').addEventListener('click', () => {
@@ -303,9 +252,7 @@ document.getElementById('btn-start-race-confirm').addEventListener('click', () =
             if (game === 'race') {
                 lapSelectionDiv.style.display = 'block';
             } else {
-                socket.emit('start_game', { roomId: currentRoomId, mode: game });
-                gameSelector.style.display = 'none';
-                document.getElementById('host-controls').style.display = 'none'; 
+                alert("This mini-game is coming soon!");
             }
         });
     }
@@ -317,6 +264,7 @@ socket.on('start_game', (data) => {
 
     if (data.mode === 'race') {
         currentGameMode = 'race';
+        document.getElementById('room-info').style.display = 'none';
         document.querySelectorAll('.ui-screen').forEach(el => el.style.display = 'none');
         cancelAnimationFrame(lobbyAnimationId);
         
@@ -343,6 +291,7 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap; 
 document.body.appendChild(renderer.domElement);
+let lobbyFX;
 
 // ==========================================
 // 1.5 NAME TAG SYSTEM
@@ -379,7 +328,7 @@ const crunchSound = new Audio('assets/crunch.mp3'); crunchSound.loop = true; cru
 const thumpSound = new Audio('assets/thump.mp3'); thumpSound.volume = 0.8;
 window.addEventListener('click', () => { if (windSound.paused) windSound.play().catch(e => {}); }, { once: true });
 
-const ambientLight = new THREE.AmbientLight(0xabc4d9, 0.5); 
+const ambientLight = new THREE.HemisphereLight(0xcfe2ff, 0x8a97b0, 0.65);
 scene.add(ambientLight);
 
 const sunGroup = new THREE.Group();
@@ -390,15 +339,16 @@ const glowMesh = new THREE.Mesh(
     new THREE.MeshBasicMaterial({ color: 0xffaa44, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending })
 );
 sunGroup.add(glowMesh);
-sunGroup.position.set(-20, 40, 50); 
+sunGroup.position.set(-32, 44, -130);
 scene.add(sunGroup);
 
-const directionalLight = new THREE.DirectionalLight(0xffffff, 0.7); 
-directionalLight.position.copy(sunGroup.position); 
+const directionalLight = new THREE.DirectionalLight(0xffe9cc, 0.75);
+directionalLight.position.set(-40, 45, -25); 
 directionalLight.castShadow = true; 
-directionalLight.shadow.camera.left = -1000; directionalLight.shadow.camera.right = 1000;
-directionalLight.shadow.camera.top = 1000; directionalLight.shadow.camera.bottom = -1000;
-directionalLight.shadow.mapSize.width = 4096; directionalLight.shadow.mapSize.height = 4096;
+directionalLight.shadow.camera.left = -60; directionalLight.shadow.camera.right = 60;
+directionalLight.shadow.camera.top = 60; directionalLight.shadow.camera.bottom = -60;
+directionalLight.shadow.bias = -0.0005;
+directionalLight.shadow.mapSize.width = 2048; directionalLight.shadow.mapSize.height = 2048;
 scene.add(directionalLight);
 
 const particleCount = 2000;
@@ -417,7 +367,7 @@ scene.add(snowParticles);
 const floorWidth = 150; const floorLength = 800; 
 const floorWidthSegs = 60; const floorLengthSegs = 320;
 const floorGeometry = new THREE.PlaneGeometry(floorWidth, floorLength, floorWidthSegs, floorLengthSegs); 
-const floorMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
+const floorMaterial = SnowGFX.snowMaterial(24, 128, 0.7);
 const floor = new THREE.Mesh(floorGeometry, floorMaterial);
 floor.rotation.x = -Math.PI / 2; floor.position.y = 0; floor.receiveShadow = true; scene.add(floor);
 
@@ -442,7 +392,7 @@ function carveSnow(worldPos, radius) {
 }
 
 function healSnow() {
-    const positions = floorGeometry.attributes.position; let modified = false; const healRate = 0.001; 
+    const positions = floorGeometry.attributes.position; let modified = false; const healRate = 0.003; 
     for (let i = 0; i < positions.count; i++) {
         let currentZ = positions.getZ(i);
         if (currentZ !== 0) {
@@ -463,36 +413,14 @@ function createTree(x, z, type = 'snowy_pine') {
     const group = new THREE.Group();
 
     if (type === 'snowy_pine' || type === 'pine') {
-        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6e4b33, flatShading: true });
-        const foliageMat = new THREE.MeshStandardMaterial({ color: 0x6b8c42, flatShading: true });
-        const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true });
-
-        // Trunk
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 2.5, 5), trunkMat);
-        trunk.position.y = 1.25; trunk.castShadow = true; group.add(trunk);
-
-        // Layer 1 (Bottom)
-        const baseFoliage = new THREE.Mesh(new THREE.ConeGeometry(2, 2.5, 5), foliageMat);
-        baseFoliage.position.y = 3.5; baseFoliage.castShadow = true; group.add(baseFoliage);
-        const baseSnow = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.8, 5), snowMat);
-        baseSnow.position.y = 4.4; baseSnow.castShadow = true; group.add(baseSnow);
-
-        // Layer 2 (Middle)
-        const midFoliage = new THREE.Mesh(new THREE.ConeGeometry(1.5, 2, 5), foliageMat);
-        midFoliage.position.y = 5.0; midFoliage.rotation.y = Math.PI / 4; midFoliage.castShadow = true; group.add(midFoliage);
-        const midSnow = new THREE.Mesh(new THREE.ConeGeometry(1.6, 0.6, 5), snowMat);
-        midSnow.position.y = 5.7; midSnow.rotation.y = Math.PI / 4; midSnow.castShadow = true; group.add(midSnow);
-
-        // Layer 3 (Top)
-        const topFoliage = new THREE.Mesh(new THREE.ConeGeometry(1, 1.5, 5), foliageMat);
-        topFoliage.position.y = 6.2; topFoliage.castShadow = true; group.add(topFoliage);
-        const topSnow = new THREE.Mesh(new THREE.ConeGeometry(1.1, 0.5, 5), snowMat);
-        topSnow.position.y = 6.7; topSnow.castShadow = true; group.add(topSnow);
-
-        [baseFoliage, midFoliage, topFoliage].forEach(f => {
-            f.userData = { originalRotX: f.rotation.x, originalRotZ: f.rotation.z, windOffset: sRandom() * Math.PI * 2 };
+        const pineTree = SnowGFX.tree();
+        const leaves = [pineTree.children[1], pineTree.children[2]];
+        const windOffset = sRandom() * Math.PI * 2;
+        leaves.forEach(f => {
+            f.userData = { originalRotX: 0, originalRotZ: 0, windOffset };
             animatableLeaves.push(f);
         });
+        group.add(pineTree);
     } else {
         const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.4, 2, 5), new THREE.MeshStandardMaterial({ color: 0x4a3728, flatShading: true }));
         trunk.position.y = 0; trunk.castShadow = true; group.add(trunk);
@@ -525,9 +453,9 @@ function buildLobbyEnvironment() {
     const skyColor = 0x759fcc;
     scene.background = new THREE.Color(skyColor); 
     scene.fog = new THREE.FogExp2(skyColor, 0.012);
-    sunMesh.material.color.setHex(0xffffee); 
+    sunMesh.material.color.setHex(0xffffee); sunMesh.material.fog = false; glowMesh.material.fog = false; 
     glowMesh.material.color.setHex(0xffaa44);
-    sunGroup.position.set(-20, 40, 50);
+    sunGroup.position.set(-32, 44, -130);
 
     for (let i = 0; i < 40; i++) {
         const mountain = new THREE.Mesh(mountainGeo, mountainMat);
@@ -561,6 +489,20 @@ function buildLobbyEnvironment() {
     createTree(-12, 10, 'snowy_pine');
     createTree(15, 12, 'snowy_pine'); 
     createTree(3, -20, 'snowy_pine');
+    const spots = [];
+    for (let i = 0; i < 900 && spots.length < 240; i++) {
+        const x = (sRandom() - 0.5) * 144, z = (sRandom() - 0.5) * 230;
+        if (Math.hypot(x, z) < 24) continue;                    // keep the building area open
+        if (z < 0 && Math.abs(x - z * 0.25) < 7) continue;      // a clearing towards the sun
+        if (spots.some(p => Math.hypot(p.x - x, p.z - z) < 4)) continue;
+        const size = 0.8 + sRandom() * 0.8;
+        spots.push({ x, z, s: size });
+        obstacles.push({ x, z, radius: 1.4 * size });
+    }
+    const woods = SnowGFX.forest(spots);
+    scene.add(woods);
+    environmentMeshes.push(woods);
+
     createRock(12, 5, 2.0); createRock(-15, -5, 1.5); createRock(0, 15, 2.5); createRock(-8, 18, 1.2);
 }
 
@@ -583,6 +525,9 @@ function createProp(type, x, z, givenId = null) {
     } else if (type === 'stick') {
         const geo = new THREE.CylinderGeometry(0.05, 0.05, 1.8, 5); geo.rotateX(Math.PI / 2); geo.rotateZ((Math.random() - 0.5) * 2); 
         mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x4a3728, flatShading: true }));
+    } else {
+        mesh = SnowGFX.accessory(type);
+        if (['tophat', 'santa', 'beanie'].includes(type)) mesh.rotation.x = -Math.PI / 2; // hats sit upright
     }
     mesh.position.set(x, 0.1, z); mesh.castShadow = true;
     mesh.userData = { id: givenId || 'prop_' + Math.random().toString(36).substr(2,9), isProp: true, type: type, attachedTo: null, targetPos: new THREE.Vector3(x, 0.1, z) };
@@ -592,22 +537,25 @@ createProp('carrot', 2, 2); createProp('coal', 2.5, 2.5); createProp('coal', 2.8
 createProp('coal', 3.1, 2.6); createProp('coal', 3.4, 2.4); 
 createProp('stick', -3, 1); createProp('stick', -3.5, 1.5);
 createProp('stick', 4, -2); createProp('carrot', -2, -4);
+// wardrobe: one of each for both players
+['tophat', 'santa', 'beanie', 'glasses', 'bowtie', 'mitten'].forEach((type, i) => {
+    createProp(type, -3.6 + i * 1.45, 3.0);
+    createProp(type, -3.3 + i * 1.45, 1.6);
+});
+for (let i = 0; i < 6; i++) createProp('button', -1 + i * 0.4, 3.7);
 
 function updateBallAppearance(group) {
     let level = group.userData.level;
     group.userData.targetScale = Math.min(0.3 + (level * 0.15), 1.5); 
     const mesh = group.userData.visualMesh; mesh.geometry.dispose(); 
-    if (level < 3) mesh.geometry = new THREE.IcosahedronGeometry(1, 0); 
-    else if (level < 6) mesh.geometry = new THREE.IcosahedronGeometry(1, 1); 
-    else if (level < 10) mesh.geometry = new THREE.IcosahedronGeometry(1, 2); 
-    else { mesh.geometry = new THREE.SphereGeometry(1, 32, 32); mesh.material.flatShading = false; }
+    mesh.geometry = SnowGFX.lumpyBall(level);
     mesh.material.needsUpdate = true;
 }
 
 function spawnChunkLocal(x, z, givenId = null, givenOwner = null, givenOwnerName = null) {
     const group = new THREE.Group(); 
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), mat); 
+    const mat = SnowGFX.snowMaterial(2, 1, 0.12);
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat); 
     mesh.userData.isSnowballMesh = true; mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh);
     
     const ownerId = givenOwner || (socket ? socket.id : 'local');
@@ -621,11 +569,16 @@ function spawnChunkLocal(x, z, givenId = null, givenOwner = null, givenOwnerName
     nameTag.position.y = 1.5;
     group.add(nameTag);
 
+    const scarf = SnowGFX.scarf();
+    scarf.visible = false;
+    group.add(scarf);
+
     group.userData = { 
         id: givenId || ('ball_' + Math.random().toString(36).substr(2, 9)),
         owner: ownerId, 
         ownerName: finalOwnerName, 
         nameTag: nameTag,
+        scarf: scarf,
         level: 1, targetScale: 0.45, rollDistance: 0, isStacked: false, stackedOn: null,
         targetPos: new THREE.Vector3(x, 0, z), lastTrailPos: new THREE.Vector3(x, 0, z), visualMesh: mesh 
     }; 
@@ -634,20 +587,35 @@ function spawnChunkLocal(x, z, givenId = null, givenOwner = null, givenOwnerName
     return group;
 }
 
+function unstackFrom(base) {
+    snowballs.forEach(sb => {
+        if (sb.userData.stackedOn === base) { sb.userData.isStacked = false; sb.userData.stackedOn = null; broadcastSync(sb, true); }
+    });
+}
+
 function spawnChunk(x, z) {
     let newBall = spawnChunkLocal(x, z);
     broadcastSync(newBall, true);
 }
 
 const keys = { ArrowLeft: false, ArrowRight: false, ArrowUp: false, ArrowDown: false, w: false, a: false, s: false, d: false };
-window.addEventListener('keydown', (e) => { if (keys.hasOwnProperty(e.key || e.code)) keys[e.key || e.code] = true; });
-window.addEventListener('keyup', (e) => { if (keys.hasOwnProperty(e.key || e.code)) keys[e.key || e.code] = false; });
+const keyName = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+window.addEventListener('keydown', (e) => { if (keys.hasOwnProperty(keyName(e))) keys[keyName(e)] = true; });
+window.addEventListener('keyup', (e) => { if (keys.hasOwnProperty(keyName(e))) keys[keyName(e)] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    if (lobbyFX) lobbyFX.resize();
+});
 
 // ==========================================
 // 5. INTERACTION (Drag, Drop, Decorate)
 // ==========================================
 window.addEventListener('pointerdown', (event) => {
-    if (!isInGame || currentGameMode === 'race' || currentGameMode === 'race_countdown') return; 
+    if (!isInGame || currentGameMode === 'race' || currentGameMode === 'race_countdown') return;
+    if (event.target !== renderer.domElement) return;
 
     mouse.x = (event.clientX / window.innerWidth) * 2 - 1; mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouse, camera);
@@ -685,7 +653,7 @@ window.addEventListener('pointermove', (event) => {
         mouse.x = (event.clientX / window.innerWidth) * 2 - 1; mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
         raycaster.setFromCamera(mouse, camera);
         if (draggedItem.userData.isProp) {
-            const ballIntersects = raycaster.intersectObjects(snowballs, true);
+            const ballIntersects = raycaster.intersectObjects(snowballs, true).filter(h => h.object.userData.isSnowballMesh);
             if (ballIntersects.length > 0) { draggedItem.userData.targetPos.copy(ballIntersects[0].point); broadcastSync(draggedItem); return; }
         }
         const floorIntersects = raycaster.intersectObject(floor);
@@ -703,7 +671,7 @@ window.addEventListener('pointerup', () => {
         
         if (draggedItem.userData.isProp) {
             raycaster.setFromCamera(mouse, camera);
-            const ballIntersects = raycaster.intersectObjects(snowballs, true);
+            const ballIntersects = raycaster.intersectObjects(snowballs, true).filter(h => h.object.userData.isSnowballMesh);
             if (ballIntersects.length > 0) {
                 const hit = ballIntersects[0]; const hitBallGroup = hit.object.parent; 
                 if (!currentRoomId || hitBallGroup.userData.owner === socket.id || hitBallGroup.userData.owner === 'local') {
@@ -719,7 +687,7 @@ window.addEventListener('pointerup', () => {
         } else {
             for (let i = 0; i < snowballs.length; i++) {
                 let targetBall = snowballs[i];
-                if (targetBall !== draggedItem) {
+                if (targetBall !== draggedItem && !getSnowmanParts(draggedItem).includes(targetBall)) {
                     let dist = draggedItem.position.distanceTo(targetBall.position);
                     if (dist < draggedItem.scale.x + targetBall.scale.x) {
                         if (currentRoomId && targetBall.userData.owner !== socket.id && targetBall.userData.owner !== 'local') continue;
@@ -728,7 +696,7 @@ window.addEventListener('pointerup', () => {
                         if (heightDiff > targetBall.scale.x * 0.5 && draggedItem.userData.level <= targetBall.userData.level) {
                             draggedItem.userData.isStacked = true; draggedItem.userData.stackedOn = targetBall; 
                             draggedItem.userData.targetPos.x = targetBall.position.x; draggedItem.userData.targetPos.z = targetBall.position.z;
-                            draggedItem.userData.targetPos.y = targetBall.position.y + (targetBall.scale.x * 0.65) + (draggedItem.userData.targetScale * 0.65);
+                            draggedItem.userData.targetPos.y = targetBall.position.y + (targetBall.scale.x * 0.85) + (draggedItem.userData.targetScale * 0.65);
                             interactionComplete = true; thumpSound.currentTime = 0; thumpSound.play().catch(e=>{}); break;
                         } else {
                             targetBall.userData.level += draggedItem.userData.level; updateBallAppearance(targetBall);
@@ -737,6 +705,7 @@ window.addEventListener('pointerup', () => {
                                     scene.attach(prop); prop.userData.attachedTo = null; prop.userData.targetPos.set(targetBall.position.x, 0.1, targetBall.position.z); broadcastSync(prop, true);
                                 }
                             });
+                            unstackFrom(draggedItem);
                             scene.remove(draggedItem); draggedItem.userData.visualMesh.geometry.dispose(); draggedItem.userData.visualMesh.material.dispose();
                             snowballs = snowballs.filter(ball => ball !== draggedItem);
                             if (currentRoomId) socket.emit('remove_ball', { roomId: currentRoomId, id: draggedItem.userData.id });
@@ -767,7 +736,7 @@ function animate() {
     for (let i = 1; i < particleCount * 3; i += 3) { positions[i] -= 0.05; if (positions[i] < -20) positions[i] = 20; }
     snowParticles.geometry.attributes.position.needsUpdate = true;
     
-    if (frameCounter % 4 === 0) healSnow();
+    if (frameCounter % 12 === 0) healSnow();
 
     clouds.forEach(cloud => {
         cloud.position.x -= cloud.userData.speed;
@@ -808,7 +777,7 @@ function animate() {
                         props.forEach(prop => {
                             if (prop.userData.attachedTo === activeBall) {
                                 scene.attach(prop); prop.userData.attachedTo = null;
-                                prop.userData.targetPos.set(activeBall.position.x + (Math.random() * 4 - 2), activeBall.position.y + 0.1, activeBall.position.z + (Math.random() * 4 - 2));
+                                prop.userData.targetPos.set(activeBall.position.x + (Math.random() * 4 - 2), 0.1, activeBall.position.z + (Math.random() * 4 - 2));
                                 broadcastSync(prop, true);
                             }
                         });
@@ -817,6 +786,8 @@ function animate() {
                         let previousLevel = activeBall.userData.level; activeBall.userData.level = 1; updateBallAppearance(activeBall); activeBall.userData.rollDistance = 0; 
                         broadcastSync(activeBall, true);
                         for(let p = 0; p < Math.min(4, Math.floor(previousLevel / 2)); p++) spawnChunk(activeBall.position.x - (dx / distToObs) * 2 + (Math.random() - 0.5) * 4, activeBall.position.z - (dz / distToObs) * 2 + (Math.random() - 0.5) * 4);
+                        // The newest ball is the one you steer, so move yours back to the end
+                        snowballs.push(snowballs.splice(snowballs.indexOf(activeBall), 1)[0]);
                     }
                 }
             }
@@ -836,7 +807,8 @@ function animate() {
                         if (currentRoomId && targetBall.userData.owner !== socket.id && targetBall.userData.owner !== 'local') continue;
 
                         if (activeBall.position.distanceTo(targetBall.position) < activeBall.scale.x + targetBall.scale.x) {
-                            activeBall.userData.level += targetBall.userData.level; updateBallAppearance(targetBall);
+                            activeBall.userData.level += targetBall.userData.level; updateBallAppearance(activeBall);
+                            unstackFrom(targetBall);
                             props.forEach(prop => {
                                 if (prop.userData.attachedTo === targetBall) {
                                     scene.attach(prop); prop.userData.attachedTo = null; prop.userData.targetPos.set(targetBall.position.x, targetBall.position.y + 0.1, targetBall.position.z); broadcastSync(prop, true);
@@ -856,6 +828,7 @@ function animate() {
     if (isRolling) { if (crunchSound.paused) crunchSound.play().catch(e=>{}); } else { if (!crunchSound.paused) crunchSound.pause(); }
 
     snowballs.forEach(ballGroup => {
+        ballGroup.userData.scarf.visible = ballGroup.userData.isStacked;
         const currentScale = ballGroup.scale.x; const targetScale = ballGroup.userData.targetScale;
         const newScale = currentScale + (targetScale - currentScale) * 0.1; 
         ballGroup.scale.set(newScale, newScale, newScale);
@@ -868,13 +841,8 @@ function animate() {
         if (ballGroup.userData.isStacked) {
             let support = ballGroup.userData.stackedOn;
             if (support && snowballs.includes(support)) {
-                let dist2D = Math.hypot(ballGroup.position.x - support.position.x, ballGroup.position.z - support.position.z);
-                if (dist2D > support.scale.x * 0.9 && ballGroup.userData.owner === socket.id && currentGameMode !== 'race' && currentGameMode !== 'race_countdown') { 
-                    ballGroup.userData.isStacked = false; ballGroup.userData.stackedOn = null; broadcastSync(ballGroup, true);
-                } else { 
-                    ballGroup.userData.targetPos.x = support.position.x; ballGroup.userData.targetPos.z = support.position.z; 
-                    ballGroup.userData.targetPos.y = support.position.y + (support.scale.x * 0.65) + (newScale * 0.65);
-                }
+                ballGroup.userData.targetPos.x = support.position.x; ballGroup.userData.targetPos.z = support.position.z;
+                ballGroup.userData.targetPos.y = support.position.y + (support.scale.x * 0.85) + (newScale * 0.65);
             }
         } else if (ballGroup !== draggedItem) { 
             let groundHeight = 0; 
@@ -884,11 +852,29 @@ function animate() {
         ballGroup.position.lerp(ballGroup.userData.targetPos, 0.15); 
     });
 
+    // Stacked balls ride rigidly on their base, so the head never trails behind while rolling
+    snowballs.forEach(head => {
+        const base = head.userData.isStacked && head.userData.stackedOn;
+        if (!base || !snowballs.includes(base) || head === draggedItem) return;
+        head.position.x = base.position.x;
+        head.position.z = base.position.z;
+        // seat the scarf exactly where the two balls meet
+        const r = head.scale.x, R = base.scale.x, d = head.position.y - base.position.y;
+        const drop = Math.min(0.9, Math.max(0, (r * r + d * d - R * R) / (2 * d * r)));
+        const fit = (Math.sqrt(1 - drop * drop) + 0.05) / 0.74;
+        head.userData.scarf.scale.setScalar(fit);
+        head.userData.scarf.position.y = 0.68 * fit - drop;
+        // name tag sits above the head, not across its face
+        const top = head.position.y + head.scale.x - base.position.y;
+        base.userData.nameTag.position.y = top / base.scale.x + 0.5;
+    });
+
     props.forEach(prop => {
         if (!prop.userData.attachedTo && prop !== draggedItem) prop.position.lerp(prop.userData.targetPos, 0.15);
         else if (prop === draggedItem) prop.position.lerp(prop.userData.targetPos, 0.3);
     });
-    renderer.render(scene, camera);
+    lobbyFX = lobbyFX || SnowGFX.effects(renderer, scene, camera, sunGroup, 4);
+    lobbyFX.render();
 }
 animate();
 
@@ -930,6 +916,7 @@ function initThreeJSRaceMap(totalLaps = 3) {
     lapCounter.style.fontFamily = 'monospace, sans-serif';
     lapCounter.style.fontSize = '40px';
     lapCounter.style.fontWeight = 'bold';
+    lapCounter.style.whiteSpace = 'nowrap';
     lapCounter.style.textShadow = '2px 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000';
     lapCounter.style.zIndex = '1000';
     lapCounter.style.display = 'none'; 
@@ -955,7 +942,7 @@ function initThreeJSRaceMap(totalLaps = 3) {
     // ==========================================
     // LIGHTING 
     // ==========================================
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+    const ambientLight = new THREE.HemisphereLight(0xdcebff, 0x8a97b0, 0.7);
     raceScene.add(ambientLight);
 
     const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
@@ -971,24 +958,22 @@ function initThreeJSRaceMap(totalLaps = 3) {
 
     const sunMesh = new THREE.Mesh(
         new THREE.SphereGeometry(25, 32, 32), 
-        new THREE.MeshBasicMaterial({ color: 0xfff4d1 })
+        new THREE.MeshBasicMaterial({ color: 0xfff4d1, fog: false })
     );
-    sunMesh.position.copy(dirLight.position);
+    sunMesh.position.set(-260, 380, -1400);
     raceScene.add(sunMesh);
 
     // ==========================================
     // TERRAIN
     // ==========================================
-    const groundGeo = new THREE.PlaneGeometry(4000, 4000, 200, 200);
+    const groundGeo = new THREE.PlaneGeometry(4000, 4000, 100, 100);
     const positions = groundGeo.attributes.position;
     for (let i = 0; i < positions.count; i++) {
         positions.setZ(i, (Math.random() * 2.5)); 
     }
     groundGeo.computeVertexNormals(); 
 
-    const groundMat = new THREE.MeshStandardMaterial({ 
-        color: 0xffffff, roughness: 0.9, flatShading: true 
-    });
+    const groundMat = SnowGFX.snowMaterial(220, 220, 0.7);
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -1165,15 +1150,6 @@ function initThreeJSRaceMap(totalLaps = 3) {
     const rightVisualTube = new THREE.Mesh(new THREE.TubeGeometry(rightCurve, segments, 0.6, 6, true), railMatWhite);
     rightVisualTube.castShadow = true;
     raceScene.add(rightVisualTube);
-
-    // Invisible Collision Tubes
-    const invisibleMat = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
-    const leftCollider = new THREE.Mesh(new THREE.TubeGeometry(leftCurve, 200, 1.2, 3, true), invisibleMat);
-    const rightCollider = new THREE.Mesh(new THREE.TubeGeometry(rightCurve, 200, 1.2, 3, true), invisibleMat);
-    raceScene.add(leftCollider);
-    raceScene.add(rightCollider);
-
-    const wallColliders = [leftCollider, rightCollider]; 
 
     // ==========================================
     // HOLOGRAPHIC CHECKPOINTS
@@ -1404,6 +1380,9 @@ function initThreeJSRaceMap(totalLaps = 3) {
     createGrandstand(1, 0x3366ff, 0); 
     createGrandstand(1, 0x3366ff, -80);
 
+    // Grandstands, posts, flags and pillars never move: draw each colour once
+    SnowGFX.mergeStatic(raceScene, new Set([track, ground, sunMesh, ...lights, ...interactiveItems]));
+
     // ==========================================
     // MULTIPLAYER SETUP & PLAYER CONTROLS (SPA)
     // ==========================================
@@ -1415,7 +1394,9 @@ function initThreeJSRaceMap(totalLaps = 3) {
         container.add(rollingBase);
         container.add(staticParts);
 
-        let baseBall = snowballs.find(b => b.userData.owner === ownerId && !b.userData.isStacked);
+        const worth = b => getSnowmanParts(b).length * 1000 + b.userData.level;
+        let baseBall = snowballs.filter(b => b.userData.owner === ownerId && !b.userData.isStacked)
+            .sort((a, b) => worth(b) - worth(a))[0];
         
         if (!baseBall) {
             const snMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
@@ -1433,7 +1414,8 @@ function initThreeJSRaceMap(totalLaps = 3) {
 
         allParts.forEach(part => {
             if (part.userData.isProp) {
-                let cloneMesh = part.clone();
+                // Not part.clone(): it copies userData as JSON, and userData.attachedTo loops back to this prop
+                let cloneMesh = new THREE.Mesh(part.geometry, part.material);
                 let wp = new THREE.Vector3();
                 let wq = new THREE.Quaternion();
                 let ws = new THREE.Vector3();
@@ -1455,6 +1437,13 @@ function initThreeJSRaceMap(totalLaps = 3) {
                 
                 if (part === baseBall) rollingBase.add(cloneMesh);
                 else staticParts.add(cloneMesh);
+                if (part.userData.isStacked) {
+                    const wrap = new THREE.Group();
+                    wrap.add(part.userData.scarf.clone());
+                    wrap.position.copy(cloneMesh.position);
+                    wrap.scale.copy(part.scale);
+                    staticParts.add(wrap);
+                }
             }
         });
 
@@ -1490,13 +1479,13 @@ function initThreeJSRaceMap(totalLaps = 3) {
         return { group, container: reconstructed.container, rollingBase: reconstructed.rollingBase, radius: reconstructed.radius };
     }
 
-    const spawnX = (Math.random() > 0.5) ? 5 : -5;
+    const spawnX = isHost ? -5 : 5;
     const myId = socket ? socket.id : 'local';
     playerObj = createRaceSnowman(playerNickname, myId); 
     playerObj.group.position.set(spawnX, baseHeight + 2.5, 15); 
 
-    socket.on('sync_object', (data) => {
-        if (data.id === socket.id || data.type !== 'racer') return; 
+    const onRacerSync = (data) => {
+        if (data.id === socket.id || data.type !== 'racer') return;
         
         if (!otherPlayers[data.id]) {
             otherPlayers[data.id] = createRaceSnowman(data.ownerName || "Racer", data.id);
@@ -1504,59 +1493,52 @@ function initThreeJSRaceMap(totalLaps = 3) {
         
         otherPlayers[data.id].group.position.lerp(new THREE.Vector3(data.x, data.y, data.z), 0.3);
         otherPlayers[data.id].group.rotation.set(data.rotX, data.rotY, data.rotZ);
-    });
+    };
 
-    socket.on('player_left', (id) => {
+    const onPlayerLeft = (id) => {
         if (otherPlayers[id]) {
             raceScene.remove(otherPlayers[id].group);
             delete otherPlayers[id];
         }
-    });
+    };
+
+    let winnerBox = null;
+    const onRaceWon = (data) => {
+        if (winnerBox) return; // only the first finisher wins
+        winnerBox = document.createElement('div');
+        winnerBox.className = 'glass-panel';
+        winnerBox.style.zIndex = '2000';
+        winnerBox.style.background = 'rgba(0,0,0,0.7)';
+        const title = document.createElement('h2');
+        title.textContent = data.id === socket.id ? 'You win!' : `${data.name} wins!`;
+        const back = document.createElement('button');
+        back.className = 'menu-btn';
+        back.textContent = 'Back to Lobby';
+        back.addEventListener('click', () => socket.emit('return_to_lobby', { roomId: currentRoomId }));
+        winnerBox.append(title, back);
+        document.body.appendChild(winnerBox);
+    };
+
+    socket.on('sync_object', onRacerSync);
+    socket.on('player_left', onPlayerLeft);
+    socket.on('race_won', onRaceWon);
 
     // ==========================================
     // DYNAMIC FOREST
     // ==========================================
-    const animatableRaceLeaves = [];
-    function createRaceTree(x, z) {
-        const tree = new THREE.Group();
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.2, 5, 5), new THREE.MeshStandardMaterial({ color: 0x5c4033, flatShading: true }));
-        trunk.position.y = 2.5; trunk.castShadow = true; tree.add(trunk);
-        const leavesMat = new THREE.MeshStandardMaterial({ color: 0x3d7c47, flatShading: true });
-        const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true });
-        
-        const baseFoliage = new THREE.Mesh(new THREE.ConeGeometry(5, 6, 6), leavesMat); baseFoliage.position.y = 6; baseFoliage.castShadow = true; tree.add(baseFoliage);
-        const baseSnow = new THREE.Mesh(new THREE.ConeGeometry(5.1, 1.2, 6), snowMat); baseSnow.position.y = 8; tree.add(baseSnow);
-        
-        const topFoliage = new THREE.Mesh(new THREE.ConeGeometry(3.5, 5, 6), leavesMat); topFoliage.position.y = 10; topFoliage.castShadow = true; tree.add(topFoliage);
-        const topSnow = new THREE.Mesh(new THREE.ConeGeometry(3.6, 1, 6), snowMat); topSnow.position.y = 11.5; tree.add(topSnow);
-        
-        baseFoliage.userData = { origRotX: 0, origRotZ: 0, offset: Math.random() * 100 };
-        topFoliage.userData = { origRotX: 0, origRotZ: 0, offset: Math.random() * 100 };
-        animatableRaceLeaves.push(baseFoliage, topFoliage);
-        
-        tree.position.set(x, 0, z); 
-        raceScene.add(tree);
+    const trackSamples = [];
+    for (let t = 0; t <= 1; t += 0.002) trackSamples.push(trackCurve.getPoint(t));
+    const raceSpots = [];
+    for (let i = 0; i < 6000 && raceSpots.length < 650; i++) {
+        // cluster most trees around the circuit, where they can be seen
+        const near = trackSamples[Math.floor(Math.random() * trackSamples.length)];
+        const x = near.x + (Math.random() - 0.5) * 600, z = near.z + (Math.random() - 0.5) * 600;
+        if (trackSamples.some(p => Math.hypot(p.x - x, p.z - z) < 75)) continue;
+        raceSpots.push({ x, z, s: 1.8 + Math.random() * 1.8 });
     }
+    raceScene.add(SnowGFX.forest(raceSpots, false));
 
-    for(let i = 0; i < 350; i++) { 
-        const x = (Math.random() - 0.5) * 3500; 
-        const z = (Math.random() - 0.5) * 3500;
-        
-        let spawn = true;
-        const pt = new THREE.Vector3(x, 0, z);
-        
-        for(let t = 0; t <= 1; t += 0.002) {
-            const curvePt = trackCurve.getPoint(t);
-            curvePt.y = 0; 
-            if (pt.distanceTo(curvePt) < 80) { 
-                spawn = false;
-                break;
-            }
-        }
-        if (spawn) createRaceTree(x, z);
-    }
-
-    const snowCount = 6000; 
+    const snowCount = 2000; 
     const raceSnowGeo = new THREE.BufferGeometry();
     const raceSnowPos = new Float32Array(snowCount * 3);
     for(let i = 0; i < snowCount * 3; i++) {
@@ -1570,7 +1552,16 @@ function initThreeJSRaceMap(totalLaps = 3) {
     // ==========================================
     // ANIMATION LOOP & PHYSICS
     // ==========================================
+    const raceFX = SnowGFX.effects(raceRenderer, raceScene, raceCamera, sunMesh, 45);
     const clock = new THREE.Clock();
+    // the track as 1200 points, used to keep the snowman on the road
+    const road = [];
+    for (let i = 0; i < segments; i++) {
+        const forward = trackCurve.getTangentAt(i / segments).normalize();
+        const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+        road.push({ point: trackCurve.getPointAt(i / segments), forward, right });
+    }
+    let trackIndex = -1;
     let countdownStep = 0;
     let raceFrameCount = 0;
 
@@ -1580,8 +1571,8 @@ function initThreeJSRaceMap(totalLaps = 3) {
     const reverseAcceleration = 0.03;
     const friction = 0.02;
 
-    setTimeout(() => {
-        const timer = setInterval(() => {
+    const countdownDelay = setTimeout(() => {
+        const timer = countdownTimer = setInterval(() => {
             if (countdownStep < 3) {
                 lights[countdownStep].material.color.setHex(0xff0000);
                 lights[countdownStep].material.emissive.setHex(0xff0000);
@@ -1610,14 +1601,9 @@ function initThreeJSRaceMap(totalLaps = 3) {
     }, 2000);
 
     function animateRace() {
-        requestAnimationFrame(animateRace);
+        raceAnimationId = requestAnimationFrame(animateRace);
         const time = clock.getElapsedTime();
         raceFrameCount++;
-
-        animatableRaceLeaves.forEach(leaf => {
-            leaf.rotation.x = leaf.userData.origRotX + Math.sin(time * 1.5 + leaf.userData.offset) * 0.05;
-            leaf.rotation.z = leaf.userData.origRotZ + Math.cos(time * 1.2 + leaf.userData.offset) * 0.03;
-        });
 
         interactiveItems.forEach((cp, index) => {
             cp.position.y = cp.userData.baseY + Math.sin(time * 2 + index) * 1.5; 
@@ -1657,27 +1643,12 @@ function initThreeJSRaceMap(totalLaps = 3) {
                     }
                 }
 
-                // CONTINUOUS COLLISION DETECTION (ANTI-TUNNELING)
+                // Drive. The rails are handled below by keeping the snowman inside the track.
                 if (Math.abs(currentSpeed) > 0.01) {
-                    let moveDist = Math.abs(currentSpeed);
-                    let moveDir = direction.clone();
-                    if (currentSpeed < 0) moveDir.negate();
-                    
-                    let rayOrigin = playerObj.group.position.clone(); rayOrigin.y += 2.5;
-                    let sweptRay = new THREE.Raycaster(rayOrigin, moveDir, 0, moveDist + playerObj.radius + 0.5);
-                    let hits = sweptRay.intersectObjects(wallColliders);
-                    
-                    if (hits.length > 0) {
-                        let safeDist = Math.max(0, hits[0].distance - playerObj.radius - 0.5);
-                        playerObj.group.position.addScaledVector(moveDir, safeDist);
-                        playerObj.rollingBase.rotation.x -= (safeDist * 0.075 * Math.sign(currentSpeed));
-                        currentSpeed *= 0.5; 
-                    } else {
-                        playerObj.group.position.addScaledVector(moveDir, moveDist);
-                        playerObj.rollingBase.rotation.x -= (moveDist * 0.075 * Math.sign(currentSpeed));
-                    }
+                    playerObj.group.position.addScaledVector(direction, currentSpeed);
+                    playerObj.rollingBase.rotation.x -= currentSpeed * 0.075;
                 }
-                
+
                 speedo.innerText = Math.abs(Math.round(currentSpeed * 40)) + " km/h";
 
                 // 🚨 CHECKPOINT / LAP LOGIC (FIXED: NOW CHECKS BOTH X & Z)
@@ -1700,6 +1671,7 @@ function initThreeJSRaceMap(totalLaps = 3) {
                             raceFinished = true;
                             lapCounter.innerText = `RACE FINISHED!`;
                             lapCounter.style.color = '#ffd700'; // Make it gold!
+                            socket.emit('race_won', { roomId: currentRoomId, id: socket.id, name: playerNickname });
                         } else {
                             lapCounter.innerText = `LAP ${currentLap} / ${totalLaps}`;
                         }
@@ -1707,50 +1679,27 @@ function initThreeJSRaceMap(totalLaps = 3) {
                 }
             } 
 
-            // TRACK HEIGHT DETECTION
-            const downRay = new THREE.Raycaster(
-                new THREE.Vector3(playerObj.group.position.x, playerObj.group.position.y + 100, playerObj.group.position.z), 
-                new THREE.Vector3(0, -1, 0)
-            );
-            const hits = downRay.intersectObject(track);
-            const validTrackHit = hits.find(h => h.point.y < playerObj.group.position.y + 15);
-            
-            if (validTrackHit) {
-                playerObj.group.position.y = validTrackHit.point.y + playerObj.radius; 
+            // Stay on the road: look up the nearest piece of track (much cheaper than ray casting)
+            const pos = playerObj.group.position;
+            let best = trackIndex, bestDist = Infinity;
+            const reach = trackIndex < 0 ? road.length / 2 : 12; // search everything only once
+            for (let o = -reach; o <= reach; o++) {
+                const i = (Math.max(trackIndex, 0) + o + road.length) % road.length;
+                const d = road[i].point.distanceToSquared(pos);
+                if (d < bestDist) { bestDist = d; best = i; }
             }
-
-            // CONTINUOUS SLIDING RESOLVER
-            if (Math.abs(currentSpeed) > 0.01) {
-                const origin = playerObj.group.position.clone(); origin.y += 2.5; 
-                const rayDirs = [
-                    new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0),
-                    new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1),
-                    new THREE.Vector3(1, 0, 1).normalize(), new THREE.Vector3(-1, 0, 1).normalize(),
-                    new THREE.Vector3(1, 0, -1).normalize(), new THREE.Vector3(-1, 0, -1).normalize()
-                ];
-
-                let hitWall = false;
-                let pushVector = new THREE.Vector3(0, 0, 0);
-                const slideCheckDist = playerObj.radius + 0.8; 
-
-                for (let dir of rayDirs) {
-                    const wallRay = new THREE.Raycaster(origin, dir, 0, slideCheckDist);
-                    const wallHits = wallRay.intersectObjects(wallColliders);
-                    if (wallHits.length > 0) {
-                        hitWall = true;
-                        const hit = wallHits[0];
-                        const overlap = slideCheckDist - hit.distance;
-                        if (overlap > 0) {
-                            pushVector.add(dir.clone().multiplyScalar(-overlap));
-                        }
-                    }
-                }
-
-                if (hitWall) {
-                    playerObj.group.position.add(pushVector);
-                    currentSpeed *= 0.98; 
-                }
+            trackIndex = best;
+            const { point, forward, right } = road[trackIndex];
+            const side = (pos.x - point.x) * right.x + (pos.z - point.z) * right.z;
+            const limit = trackWidth / 2 - 3.5 - playerObj.radius;
+            if (Math.abs(side) > limit) {
+                const push = side - Math.sign(side) * limit;
+                pos.x -= right.x * push; pos.z -= right.z * push;
+                currentSpeed *= 0.98;
             }
+            const along = (pos.x - point.x) * forward.x + (pos.z - point.z) * forward.z;
+            const slope = forward.y / Math.hypot(forward.x, forward.z);
+            pos.y = point.y + along * slope + playerObj.radius;
 
             if (Math.abs(currentSpeed) > 0.01 || raceFrameCount % 6 === 0) {
                 socket.emit('sync_object', {
@@ -1782,14 +1731,35 @@ function initThreeJSRaceMap(totalLaps = 3) {
             op.lastPos.copy(op.group.position);
         });
 
-        raceRenderer.render(raceScene, raceCamera);
+        raceFX.render();
     }
     
     animateRace();
 
-    window.addEventListener('resize', () => {
+    const onResize = () => {
         raceCamera.aspect = window.innerWidth / window.innerHeight;
         raceCamera.updateProjectionMatrix();
         raceRenderer.setSize(window.innerWidth, window.innerHeight);
-    });
+        raceFX.resize();
+    };
+    window.addEventListener('resize', onResize);
+
+    endRace = () => {
+        cancelAnimationFrame(raceAnimationId);
+        clearTimeout(countdownDelay);
+        clearInterval(countdownTimer);
+        socket.off('sync_object', onRacerSync);
+        socket.off('player_left', onPlayerLeft);
+        socket.off('race_won', onRaceWon);
+        window.removeEventListener('resize', onResize);
+        raceFX.dispose();
+        raceRenderer.dispose();
+        raceRenderer.forceContextLoss();
+        raceRenderer.domElement.remove();
+        speedo.remove();
+        lapCounter.remove();
+        if (winnerBox) winnerBox.remove();
+        document.getElementById('ui-text').style.display = 'none';
+        document.getElementById('instructions').style.display = 'none';
+    };
 }
