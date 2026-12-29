@@ -69,6 +69,37 @@ socket.on('room_joined', (data) => {
 
 socket.on('join_error', (msg) => { alert(`Connection failed: ${msg}`); });
 
+// --- Dropped connections: rejoin the room automatically ---
+const netBanner = document.createElement('div');
+netBanner.style.cssText = 'display:none;position:fixed;top:80px;left:50%;transform:translateX(-50%);z-index:3000;background:#b3202a;color:#fff;font:bold 16px sans-serif;padding:8px 18px;border-radius:20px;white-space:nowrap';
+document.body.appendChild(netBanner);
+function showNet(text) { netBanner.textContent = text; netBanner.style.display = text ? 'block' : 'none'; }
+
+let myLastId = null;
+socket.on('disconnect', () => { if (currentRoomId) showNet('Reconnecting…'); });
+socket.on('connect', () => {
+    // a new connection gets a new id, so take our own snowballs with us
+    snowballs.forEach(b => { if (b.userData.owner === myLastId) b.userData.owner = socket.id; });
+    myLastId = socket.id;
+    if (currentRoomId) rejoinRoom();
+});
+function rejoinRoom() {
+    if (!socket.connected) return;
+    socket.emit('rejoin_room', { roomId: currentRoomId, password: currentPassword, isHost }, (answer) => {
+        if (!answer.ok) {
+            showNet('Room not found. Waiting for the host…');
+            setTimeout(rejoinRoom, 3000);
+            return;
+        }
+        showNet('');
+        snowballs.filter(b => b.userData.owner === socket.id).forEach(b => broadcastSync(b, true));
+        if (!isHost) socket.emit('request_state', { roomId: currentRoomId });
+        // catch up if the race started or ended while we were away
+        if (answer.race && currentGameMode !== 'race') onStartGame(answer.race);
+        else if (!answer.race && currentGameMode === 'race') executeLobbyReset();
+    });
+}
+
 const lastNetworkUpdates = {}; 
 function broadcastSync(obj, force = false) {
     if (!currentRoomId || !obj.userData) return;
@@ -113,6 +144,7 @@ socket.on('sync_object', (data) => {
     }
 
     if (obj) {
+        if (!data.isProp && data.owner && obj.userData.owner !== socket.id) obj.userData.owner = data.owner;
         if (data.isProp) {
             let parent = data.attachedTo ? snowballs.find(b => b.userData.id === data.attachedTo) : scene;
             if (parent && obj.parent !== parent) {
@@ -259,7 +291,8 @@ document.getElementById('btn-start-race-confirm').addEventListener('click', () =
 });
 
 // 🚨 SPA TRANSPORT LOGIC 
-socket.on('start_game', (data) => {
+socket.on('start_game', onStartGame);
+function onStartGame(data) {
     document.getElementById('host-controls').style.display = 'none';
 
     if (data.mode === 'race') {
@@ -275,7 +308,7 @@ socket.on('start_game', (data) => {
         initThreeJSRaceMap(data.laps || 3); 
         return;
     }
-});
+}
 
 socket.on('reset_lobby', () => {
     executeLobbyReset();
